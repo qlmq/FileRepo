@@ -12,6 +12,12 @@ For Windows.
 One resident process holds the index in memory and follows changes on disk, so every window
 opens at once and stays up to date. It lives in the notification area.
 
+![A Grid window with thumbnails of images and videos](docs/images/grid.png)
+
+| Mix | Dock |
+|---|---|
+| ![A Mix window with the files of several folders in one list](docs/images/mix.png) | ![A Dock window with three panes](docs/images/dock.png) |
+
 ## Installation
 
 Requires [uv](https://docs.astral.sh/uv/).
