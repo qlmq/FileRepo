@@ -1,0 +1,101 @@
+/* A template, filled in by theme.py: the colors, "files" (this folder), "check" (the tick on the
+   accent color) and "suffix" (the variant of the icons of the panes). */
+
+/* --- Menus and tool tips --- */
+
+QMenu { background: $field; border: 1px solid $line; padding: 4px; }
+QMenu::item { padding: 5px 26px 5px 20px; border-radius: 5px; }
+QMenu::icon { left: 7px; }
+QMenu::item:selected { background: $hover; color: $text; }
+QMenu::item:disabled { color: $dim; }
+QMenu::separator { height: 1px; background: $line; margin: 4px 8px; }
+QMenu::indicator { width: 12px; height: 12px; left: 6px; }
+QMenu::indicator:checked { image: url("$files/check-gray.svg"); }
+/* The eye marks open windows. Their icons take the usual place of the check mark */
+#trayMenu::item { padding-right: 34px; }
+#trayMenu::item:checked {
+    background-image: url("$files/eye-gray.svg"); background-repeat: no-repeat;
+    background-position: right center; background-origin: padding;
+}
+QToolTip { background: $field; color: $text; border: 1px solid $line; padding: 2px 4px; }
+
+/* --- Controls --- */
+
+QLineEdit, QComboBox, QPushButton { background: $field; border: 1px solid $line; border-radius: 5px; }
+QLineEdit { padding: 2px 6px; }
+QLineEdit:focus, QComboBox:focus, QPushButton:focus { border-color: $accent; }
+QComboBox { padding: 4px 8px; }
+QComboBox::drop-down { border: none; width: 20px; }
+QComboBox::down-arrow { image: url("$files/arrow-down.svg"); width: 12px; height: 12px; }
+#fontFamilies { combobox-popup: 0; }  /* With a scroll bar, instead of as high as the screen */
+#fontFamilies QAbstractItemView::item { padding: 2px 6px; border: none; }
+#fontFamilies QAbstractItemView::item:selected { background: $hover; color: $text; }
+QPushButton { padding: 5px 14px; }
+QPushButton:hover, QComboBox:hover { background: $hover; }
+QPushButton:pressed { background: $line; }
+QPushButton:disabled { background: transparent; color: $dim; }
+QToolButton { border: none; border-radius: 5px; padding: 3px 6px; }
+QToolButton:hover { background: $hover; }
+QToolButton:pressed { background: $line; }
+QToolButton:checked { background: $selection; color: $selection_text; }
+QToolButton:disabled { background: transparent; color: $dim; }
+QToolButton::menu-indicator { image: none; }
+#paneOptions, #subfolders { padding: 0 6px; border-radius: 3px; }
+QCheckBox::indicator {
+    width: 14px; height: 14px; border: 1px solid $dim; border-radius: 4px; background: $field;
+}
+QCheckBox::indicator:hover, QCheckBox::indicator:focus { border-color: $accent; }
+QCheckBox::indicator:checked { background: $accent; border-color: $accent; image: url("$files/$check.svg"); }
+
+/* --- Lists --- */
+
+QAbstractItemView { background: $base; border: none; outline: 0; }
+QDialog QAbstractItemView, QComboBox QAbstractItemView { border: 1px solid $line; }
+QAbstractItemView QLineEdit { border: none; border-radius: 0; padding: 0; }  /* Editing a name */
+QListWidget { border-radius: 6px; padding: 4px; }
+QListWidget::item { padding: 4px 6px; border-radius: 5px; }
+QListWidget::item:selected { background: $hover; color: $text; }
+QTreeView::item { padding: 1px 0; }
+QHeaderView { background: $base; }
+QHeaderView::section {
+    background: $base; color: $dim; padding: 3px 6px;
+    border: none; border-right: 1px solid $line; border-bottom: 1px solid $line;
+}
+QTableView QHeaderView::section { padding: 0 6px; }  /* FileList sets the height */
+QHeaderView::section:last, QHeaderView::section:only-one { border-right: none; }
+QHeaderView::section:hover { color: $text; }
+
+QScrollBar { background: $base; margin: 0; }
+QScrollBar:vertical { width: 10px; }
+QScrollBar:horizontal { height: 10px; }
+QScrollBar::handle { background: $handle; border-radius: 3px; margin: 2px; }
+QScrollBar::handle:hover { background: $dim; }
+QScrollBar::handle:vertical { min-height: 30px; }
+QScrollBar::handle:horizontal { min-width: 30px; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+QAbstractScrollArea::corner { background: $base; }
+#plainArea, #plainArea > QWidget > QWidget { background: transparent; border: none; }
+QSplitter::handle:horizontal { background: $base; border-left: 1px solid $line; }
+
+/* --- Panes --- */
+
+ads--CDockContainerWidget, ads--CDockSplitter::handle { background: $window; border: none; }
+ads--CDockAreaWidget { background: $base; border: 1px solid $line; }
+ads--CDockAreaTitleBar { background: $window; border: none; border-bottom: 1px solid $line; }
+ads--CDockWidget { background: $base; border: none; }
+ads--CTitleBarButton { padding: 0 2px; }
+ads--CDockWidgetTab {
+    background: transparent; padding: 3px 4px;
+    border: none; border-top: 2px solid transparent; border-right: 1px solid $line;
+}
+ads--CDockWidgetTab:hover { background: $hover; }
+ads--CDockWidgetTab QLabel { color: $dim; }
+ads--CDockWidgetTab[activeTab="true"] { background: $base; border-top-color: $line; }
+ads--CDockWidgetTab[activeTab="true"] QLabel { color: $text; }
+ads--CDockWidgetTab[focused="true"] { border-top-color: $accent; }
+ads--CDockWidgetTab QPushButton { background: transparent; border: none; border-radius: 4px; padding: 0 2px; }
+ads--CDockWidgetTab QPushButton:hover { background: $line; }
+#tabsMenuButton { qproperty-icon: url(":/ads/images/tabs-menu-button$suffix.svg"); }
+#detachGroupButton { qproperty-icon: url(":/ads/images/detach-button$suffix.svg"); }
+#dockAreaCloseButton, #tabCloseButton { qproperty-icon: url(":/ads/images/close-button$suffix.svg"); }
