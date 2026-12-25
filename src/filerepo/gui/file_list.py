@@ -19,7 +19,8 @@ from filerepo.core.entries import Entry
 from filerepo.core.listing import Column, column_text
 from filerepo.gui.app import decode, encode
 from filerepo.gui.icons import IconProvider
-from filerepo.gui.listing_view import ListingView, column_title, local_paths
+from filerepo.gui.listing_view import ListingView, column_title
+from filerepo.gui.mime import local_paths
 
 _ICON = 16
 _PAD = 3
@@ -89,7 +90,7 @@ class _Header(QHeaderView):
 
 
 class FileList(ListingView, QTableView):
-    opened = Signal(object)  # Entry
+    opened = Signal(list)  # Entries
     middle_clicked = Signal(object)  # Entry
     files_dropped = Signal(list, object, bool)  # (paths, Entry of the row dropped on or None, copy?)
     view_changed = Signal()  # The number of rows or the selection changed
@@ -148,7 +149,7 @@ class FileList(ListingView, QTableView):
         self.verticalHeader().setDefaultSectionSize(row)
         self.header().setFixedHeight(max(row, header))  # As high as a row, unless its font is larger
 
-    def _sorting(self) -> tuple[Column, bool]:
+    def sorting(self) -> tuple[Column, bool]:
         header = self.header()
         column = self._model.columns[header.sortIndicatorSection()]
         return column, header.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
@@ -166,7 +167,7 @@ class FileList(ListingView, QTableView):
         self.header().setSectionHidden(self._model.columns.index(column), not visible)
 
     def copy_widths(self, other: FileList) -> None:
-        """Use the column widths of a list with the same columns. The columns shown and their order stay."""
+        """Use the column widths of a list with the same columns. Which of them are shown does not change."""
         for section in range(self._model.columnCount()):
             if not other.header().isSectionHidden(section):  # The width of a hidden column is unknown
                 self.header().resizeSection(section, other.header().sectionSize(section))

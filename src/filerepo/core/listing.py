@@ -58,13 +58,18 @@ def column_text(entry: Entry, column: Column) -> str:
 class Listing:
     """An immutable file list that reuses the sort result of each column."""
 
-    def __init__(self, entries: list[Entry], match_path: bool = False) -> None:
+    def __init__(
+        self, entries: list[Entry], match_path: bool = False, sorting: tuple[Column, bool] = (Column.NAME, False)
+    ) -> None:
+        """sorting: the column, and whether it is descending, that view will be asked for first.
+
+        That is prepared here, as long lists are created on another thread than the one that shows them.
+        """
         self.entries = entries
         self._orders: dict[tuple[Column, bool], list[int]] = {}
         self._haystack = [(e.path if match_path else e.name).lower() for e in entries]
         self._has_dirs = any(e.is_dir for e in entries)
-        # Do the slow name comparison here, on the worker thread
-        self._order(Column.NAME, False)
+        self._order(*sorting)
 
     def view(self, column: Column, descending: bool, text: str = "", regex: bool = False) -> list[int]:
         """The order of rows to show. Raises re.error if the regex is invalid."""
@@ -81,21 +86,31 @@ class Listing:
         cached = self._orders.get((column, descending))
         if cached is not None:
             return cached
-        # A stable sort on top of the name order keeps rows with equal values in name order
-        base = range(len(self.entries)) if column is Column.NAME else self._order(Column.NAME, False)
-        keys = list(map(_SORT_KEYS[column], self.entries))
-        order = sorted(base, key=keys.__getitem__, reverse=descending)
+        order = self._sort(column, descending)
         if self._has_dirs:  # Folders come first whatever the order
             entries = self.entries
             order.sort(key=lambda i: not entries[i].is_dir)
         self._orders[column, descending] = order
         return order
 
+    def _sort(self, column: Column, descending: bool) -> list[int]:
+        entries = self.entries
+        if column is Column.NAME:
+            if descending:
+                return self._order(column, False)[::-1]
+            return sorted(range(len(entries)), key=[natural_key(e.name) for e in entries].__getitem__)
+        by_name = self._order(Column.NAME, False)  # Rows with equal values stay in this order
+        if column is Column.FOLDER:
+            # There are far fewer folders than files, so sort only those
+            files: dict[str, list[int]] = {}
+            for i in by_name:
+                files.setdefault(entries[i].parent, []).append(i)
+            return [i for f in sorted(files, key=natural_key, reverse=descending) for i in files[f]]
+        return sorted(by_name, key=[_VALUES[column](e) for e in entries].__getitem__, reverse=descending)
 
-_SORT_KEYS: dict[Column, Callable[[Entry], str | int]] = {
-    Column.NAME: lambda e: natural_key(e.name),
+
+_VALUES: dict[Column, Callable[[Entry], str | int]] = {
     Column.SIZE: lambda e: e.size,
     Column.MTIME: lambda e: e.mtime_ns,
-    Column.FOLDER: lambda e: natural_key(e.parent),
     Column.EXT: lambda e: e.ext,
 }

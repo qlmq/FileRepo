@@ -118,6 +118,7 @@
   "Only for this window. It gets a button of its own in the taskbar.": "このウィンドウだけの設定です。変更すると、タスクバーでも専用のボタンになります。",
   "Only show these extensions, e.g. mp4 mkv avi:": "表示する拡張子 (例: mp4 mkv avi):",
   "Open": "開く",
+  "Open all {count} selected items?": "選択した {count} 件をすべて開きますか?",
   "Open Data Folder": "データフォルダを開く",
   "Open Error Log": "エラーログを開く",
   "Open in New Tab": "新しいタブで開く",

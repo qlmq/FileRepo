@@ -151,7 +151,7 @@ class Repository:
         with self._write:
             with self._lock:
                 before = list(self._roots)
-            roots = sorted({paths.normalize(r) for r in change(before)}, key=str.lower)
+            roots = sorted({os.path.abspath(r) for r in change(before)}, key=str.lower)
             if roots == before:
                 return
             self._index.set_roots(roots)
@@ -211,7 +211,11 @@ class Repository:
     # --- Internal: scheduling ---
 
     def _run(self) -> None:
-        folders = _group(self._index.load())
+        try:
+            folders = _group(self._index.load())
+        except Exception as e:  # It only bridges the time until everything has been scanned
+            _log.error("Could not load the index", exc_info=e)
+            folders = {}
         with self._lock:
             # Scans or changes to the registered folders that finished first take precedence
             for key, items in folders.items():

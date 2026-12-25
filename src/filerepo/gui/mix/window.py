@@ -41,12 +41,13 @@ class MixWindow(CollectionWindow):
         self._subfolders = instance.state.get("subfolders", True)
         self._subfolders_button = QToolButton(
             text=tr("Include Subfolders"), toolTip=tr("Also show the files in the subfolders of the selected folder"),
-            checkable=True, checked=self._subfolders, autoRaise=True,
+            checkable=True, checked=self._subfolders, enabled=False, autoRaise=True,
         )
         self._subfolders_button.setIcon(symbols.icon(symbols.SUBFOLDERS))  # Shown instead of the text
         self._subfolders_button.setIconSize(QSize(14, 14))
         self._subfolders_button.setObjectName("subfolders")  # For style/app.qss
         self._subfolders_button.toggled.connect(self._set_subfolders)
+        self._tree.folder_changed.connect(self._folder_changed)
         self._start(self._splitter, right=[self._subfolders_button])
 
     def collect_state(self) -> dict[str, Any]:
@@ -61,6 +62,5 @@ class MixWindow(CollectionWindow):
         self._subfolders = on
         self._reload()
 
-    def _reload(self, keep_position: bool = True) -> None:
-        super()._reload(keep_position)
+    def _folder_changed(self) -> None:
         self._subfolders_button.setEnabled(self._tree.folder() is not None)  # "All" always shows everything

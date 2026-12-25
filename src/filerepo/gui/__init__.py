@@ -1,1 +1,1 @@
-"""The GUIs. Parts shared by mix and dock live directly in this package."""
+"""The GUIs. The parts they share live directly in this package."""

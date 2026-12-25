@@ -30,8 +30,17 @@ def test_top_level_drops_nested_roots():
     assert paths.top_level(["F:\\x", "E:\\a\\b", "E:\\", "e:\\"]) == ["F:\\x", "E:\\"]  # Keeps the order
 
 
-def test_normalize_drive_letter():
-    assert paths.normalize('"C:"') == "C:\\"
+def test_paths_typed_by_the_user(monkeypatch):
+    monkeypatch.setenv("SOMEWHERE", "E:\\there")
+    for text, expected in (
+        ('"C:"', "C:\\"),
+        (" %SOMEWHERE%\\x ", "E:\\there\\x"),
+        ("D:\\$SOMEWHERE", "D:\\$SOMEWHERE"),  # Not a variable in Windows
+        ("inner", "D:\\base\\inner"),
+        ("..", "D:\\"),
+        ("\\other", "D:\\other"),
+    ):
+        assert paths.from_input(text, "D:\\base") == expected
 
 
 # --- entries ---
@@ -58,6 +67,19 @@ def test_natural_order_and_dirs_first():
 def test_equal_values_stay_in_name_order():
     listing = Listing([entry("b", 5), entry("a", 5), entry("c", 9)])
     assert names(listing, Column.SIZE, True) == ["c", "a", "b"]
+
+
+def test_sorting_in_advance(monkeypatch):
+    files = [entry("a", size=2), entry("b", size=1), entry("c", size=1)]
+    listing = Listing(files, sorting=(Column.SIZE, True))
+    monkeypatch.setattr(Listing, "_sort", None)
+    assert names(listing, Column.SIZE, True) == ["a", "b", "c"]
+
+
+def test_sorting_by_folder():
+    listing = Listing([entry("b", parent="D:\\f10"), entry("a", parent="D:\\f10"), entry("c", parent="D:\\f2")])
+    assert names(listing, Column.FOLDER, False) == ["c", "a", "b"]
+    assert names(listing, Column.FOLDER, True) == ["a", "b", "c"]
 
 
 def test_filter():

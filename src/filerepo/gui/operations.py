@@ -10,18 +10,7 @@ from filerepo.core import fileops
 from filerepo.gui import tasks
 from filerepo.gui.app import attempt, show_error
 from filerepo.gui.i18n import tr
-from filerepo.gui.listing_view import file_mime, local_paths
-
-# The clipboard format that tells Explorer "cut" from "copy"
-_DROP_EFFECT = 'application/x-qt-windows-mime;value="Preferred DropEffect"'
-_EFFECT_COPY = (5).to_bytes(4, "little")  # COPY | LINK
-_EFFECT_MOVE = (2).to_bytes(4, "little")
-
-
-def set_clipboard(files: Sequence[str], cut: bool) -> None:
-    mime = file_mime(files)
-    mime.setData(_DROP_EFFECT, _EFFECT_MOVE if cut else _EFFECT_COPY)
-    QApplication.clipboard().setMimeData(mime)
+from filerepo.gui.mime import clipboard_files
 
 
 class FileOperations(QObject):
@@ -42,11 +31,9 @@ class FileOperations(QObject):
         self._start(window, lambda hwnd: fileops.transfer(files, dest, copy, hwnd), files, dest)
 
     def paste(self, window: QWidget, dest: str) -> None:
-        mime = QApplication.clipboard().mimeData()
-        files = local_paths(mime)
+        files, cut = clipboard_files()
         if not files:
             return
-        cut = mime.data(_DROP_EFFECT).data()[:1] == _EFFECT_MOVE[:1]
         if not fileops.can_transfer(files, dest, copy=not cut):
             show_error(window, tr("The files cannot be pasted here."))
             return

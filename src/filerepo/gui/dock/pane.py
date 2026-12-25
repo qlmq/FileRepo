@@ -4,7 +4,7 @@ import os
 from enum import StrEnum
 from typing import Any
 
-from PySide6.QtCore import QElapsedTimer, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QFocusEvent, QKeyEvent, QKeySequence
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
@@ -14,20 +14,19 @@ from filerepo.core import fileops, paths
 from filerepo.core.entries import Entry, read_dir
 from filerepo.core.listing import Column, Listing
 from filerepo.core.repository import reason
-from filerepo.gui import symbols, tasks
+from filerepo.gui import symbols
 from filerepo.gui.app import action, attempt
 from filerepo.gui.dock.folder_watch import FolderWatch
+from filerepo.gui.file_actions import confirm_opening, open_files
 from filerepo.gui.file_list import FileList
 from filerepo.gui.filter_bar import FilterBar, StatusBar
 from filerepo.gui.i18n import tr
 from filerepo.gui.instance_window import InstanceWindow, Services, describe_error
 from filerepo.gui.listing_view import count_text
-from filerepo.gui.operations import set_clipboard
+from filerepo.gui.loader import Loader
 
 _COLUMNS = (Column.NAME, Column.MTIME, Column.SIZE, Column.EXT, Column.FOLDER)
 _Key = QKeySequence.StandardKey
-_SETTLE_MS = 200  # After a change, to handle a burst of changes at once
-_RELOAD_MS = 1000  # Between reloads while changes keep coming, as from a file being written
 
 
 class ViewMode(StrEnum):
@@ -67,8 +66,8 @@ class FolderPane(QWidget):
         self._show_hidden = False
         self._back: list[str] = []
         self._forward: list[str] = []
-        self._generation = 0  # Tells results that are out of date
         self._error = ""
+        self._loader = Loader(self, self._load, self._is_in_use)
 
         self._address = _AddressEdit()
         self._list = FileList(_COLUMNS, services.icons)
@@ -112,11 +111,8 @@ class FolderPane(QWidget):
         # Follow changes made elsewhere. In recursive mode the repository does this instead
         self._watch = FolderWatch(self)
         self._unwatchable = ""  # The folder, if watching it has failed
-        self._last_load = QElapsedTimer()
-        self._reload_timer = QTimer(self, singleShot=True)
-        self._watch.changed.connect(self._reload_soon)
+        self._watch.changed.connect(self._loader.changed)
         self._watch.lost.connect(self._watch_lost)
-        self._reload_timer.timeout.connect(self.reload)
 
         self._address.returnPressed.connect(self._go_to_address)
         self._address.left.connect(self._update_address_bar)
@@ -158,25 +154,20 @@ class FolderPane(QWidget):
 
     def _create_actions(self) -> None:
         owner = self._list
-        separator = QAction(owner, separator=True)
-        separator2 = QAction(owner, separator=True)
+        self._file_actions = common = self._owner.create_file_actions(owner)
         self._tab_action = action(owner, tr("Open in New Tab"), self._open_in_tabs, symbol=symbols.ADD)
-        copy_name = action(owner, tr("Copy Name"), owner.copy_names, "Ctrl+Shift+C", symbol=symbols.COPY_NAME)
-        self._copy_menu = self._owner.create_copy_menu(self, copy_name, owner)
-        self._item_actions = [
-            action(owner, tr("Open"), self._open_selected, symbol=symbols.OPEN),
-            self._tab_action,
-            action(owner, tr("Show in Explorer"), owner.reveal, "Ctrl+E", symbol=symbols.REVEAL),
-            separator,
-            action(owner, tr("Cut"), lambda: self._copy(cut=True), _Key.Cut, symbol=symbols.CUT),
-            action(owner, tr("Copy"), lambda: self._copy(cut=False), _Key.Copy, symbol=symbols.COPY),
-            copy_name,
-            action(owner, tr("Copy Full Path"), owner.copy_paths, symbol=symbols.COPY_PATH),
-            separator2,
-            action(owner, tr("Rename"), owner.edit_name, "F2", symbol=symbols.RENAME),
-            action(owner, tr("Move to Recycle Bin"), self._recycle, "Del", symbol=symbols.DELETE),
-            action(owner, tr("Delete Permanently"), self._delete, "Shift+Del", symbol=symbols.CLOSE),
-        ]
+        self._item_actions = (
+            [common.open, self._tab_action, common.reveal],
+            [
+                action(owner, tr("Cut"), lambda: owner.copy_files(cut=True), _Key.Cut, symbol=symbols.CUT),
+                common.copy, common.copy_name, common.copy_path,
+            ],
+            [
+                action(owner, tr("Rename"), owner.edit_name, "F2", symbol=symbols.RENAME),
+                action(owner, tr("Move to Recycle Bin"), self._recycle, "Del", symbol=symbols.DELETE),
+                action(owner, tr("Delete Permanently"), self._delete, "Shift+Del", symbol=symbols.CLOSE),
+            ],
+        )
         share = QAction(symbols.icon(symbols.COLUMN_WIDTHS), tr("Apply Column Widths to Other Panes"), owner)
         share.triggered.connect(lambda: self.share_widths_requested.emit())
         owner.header_actions.append(share)
@@ -246,7 +237,7 @@ class FolderPane(QWidget):
 
     def _toggle_hidden(self) -> None:
         self._show_hidden = self._hidden_action.isChecked()
-        self.reload()
+        self._load()
 
     def _confirm_indexing(self, folder: str) -> bool:
         """Ask before a whole drive is added to the index by accident."""
@@ -287,7 +278,7 @@ class FolderPane(QWidget):
 
     def _go_to_address(self) -> None:
         if self._address.text().strip():
-            self.navigate(paths.normalize(self._address.text()))
+            self.navigate(paths.from_input(self._address.text(), self._folder))
             self._list.setFocus()
 
     def _update_address_bar(self) -> None:
@@ -323,25 +314,16 @@ class FolderPane(QWidget):
     def _visible(self, entries: list[Entry]) -> list[Entry]:
         return [e for e in entries if not e.is_dir] if self._mode is ViewMode.FILES else entries
 
-    def _reload_soon(self) -> None:
-        # Do not start the timer again if it is running, or steady changes would put off reloading forever
-        if not self._reload_timer.isActive():
-            since = self._last_load.elapsed() if self._last_load.isValid() else _RELOAD_MS
-            self._reload_timer.start(max(_RELOAD_MS - since, _SETTLE_MS))
-
     def _watch_lost(self) -> None:
         self._unwatchable = self._folder  # Trying again at once might go on forever
-        self._reload_soon()
+        self._loader.changed()
 
     def _is_in_use(self) -> bool:
         """Whether new contents would get in the way of the user."""
         return self._list.is_editing() or self._list.is_selecting()
 
     def reload(self) -> None:
-        if self._is_in_use():
-            self._reload_timer.start(_SETTLE_MS)
-        elif self._folder:
-            self._load()
+        self._loader.reload()
 
     def _reload_from_disk(self) -> None:
         self._unwatchable = ""
@@ -350,43 +332,37 @@ class FolderPane(QWidget):
         self.reload()
 
     def _load(self, select: str | None = None) -> None:
-        self._generation += 1
-        self._last_load.start()
-        generation, folder, hidden = self._generation, self._folder, self._show_hidden
+        folder, hidden = self._folder, self._show_hidden
         recursive, repository = self._mode is ViewMode.RECURSIVE, self._services.repository
+        sorting = self._list.sorting()
 
         def read() -> Listing:
             if recursive:
                 repository.add_roots([folder])
-                return Listing(repository.files([folder]), match_path=True)
-            return Listing(self._visible(read_dir(folder, hidden)))
+                return Listing(repository.files([folder]), match_path=True, sorting=sorting)
+            return Listing(self._visible(read_dir(folder, hidden)), sorting=sorting)
 
         def done(listing: Listing) -> None:
-            if generation != self._generation:
-                return
-            if self._is_in_use():
-                self._reload_timer.start(_SETTLE_MS)
-                return
             self._error = ""
-            if set(listing.entries) != set(self._list.entries()):
+            if listing.entries != self._list.entries():
                 self._list.set_listing(listing)
             if select:
                 self._list.select_path(select)
             if not recursive and repository.follows(folder) and folder not in (self._watch.folder(), self._unwatchable):
-                self._watch.start(folder)
+                if self._watch.start(folder):
+                    self._loader.changed()  # In case it did between reading and watching
             self._update_status()
 
         def failed(error: Exception) -> None:
-            if generation == self._generation:
-                self._error = reason(error)
-                self._list.set_listing(Listing([]))
-                self._update_status()
+            self._error = reason(error)
+            self._list.set_listing(Listing([]))
+            self._update_status()
 
-        tasks.start(self, read, done, failed)
+        self._loader.load(read, done, failed)
 
     def files_changed(self, root: str | None) -> None:
         if self._mode is ViewMode.RECURSIVE and (root is None or paths.overlaps(root, self._folder)):
-            self.reload()
+            self._loader.changed()
 
     def repository_state_changed(self) -> None:
         if self._mode is ViewMode.RECURSIVE:
@@ -422,18 +398,24 @@ class FolderPane(QWidget):
 
     # --- Commands ---
 
-    def _open(self, entry: Entry) -> None:
-        if entry.is_dir:
-            self.navigate(entry.path)
+    def _open(self, entries: list[Entry]) -> None:
+        """Open files with their programs and a folder in this pane, or in new tabs if there are several."""
+        if not confirm_opening(self, len(entries)):
+            return
+        folders = [e.path for e in entries if e.is_dir]
+        open_files(self, [e for e in entries if not e.is_dir])
+        if len(folders) == 1:
+            self.navigate(folders[0])
         else:
-            attempt(self, fileops.open_path, entry.path)
-
-    def _open_selected(self) -> None:
-        for entry in self._list.selected():
-            self._open(entry)
+            self._open_tabs(folders)
 
     def _open_in_tabs(self) -> None:
-        for folder in [e.path for e in self._list.selected() if e.is_dir]:
+        folders = [e.path for e in self._list.selected() if e.is_dir]
+        if confirm_opening(self, len(folders)):
+            self._open_tabs(folders)
+
+    def _open_tabs(self, folders: list[str]) -> None:
+        for folder in folders:
             self.new_tab_requested.emit(folder)
 
     def _middle_clicked(self, entry: Entry) -> None:
@@ -441,10 +423,6 @@ class FolderPane(QWidget):
             self.new_tab_requested.emit(entry.path)
         else:
             fileops.reveal(entry.path)
-
-    def _copy(self, cut: bool) -> None:
-        if files := self._list.selected_paths():
-            set_clipboard(files, cut)
 
     def _paste(self) -> None:
         self._services.operations.paste(self._owner, self._folder)
@@ -472,13 +450,10 @@ class FolderPane(QWidget):
             dest = target.path if target else self._folder
             self._services.operations.transfer(self._owner, files, dest, copy)
 
-    def _show_menu(self, pos) -> None:
-        menu = QMenu(self)
+    def _show_menu(self, pos: QPoint) -> None:
         self._tab_action.setVisible(any(e.is_dir for e in self._list.selected()))
-        menu.addActions(self._item_actions if self._list.indexAt(pos).isValid() else [self._paste_action])
-        menu.installEventFilter(self._copy_menu)
-        menu.exec(self._list.viewport().mapToGlobal(pos))
-        menu.deleteLater()
+        on_file = self._list.indexAt(pos).isValid()
+        self._file_actions.show_menu(pos, *(self._item_actions if on_file else [[self._paste_action]]))
 
     def mousePressEvent(self, event) -> None:
         match event.button():

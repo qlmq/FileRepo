@@ -15,7 +15,8 @@ from filerepo.core.instances import Instance, InstanceStore
 from filerepo.core.repository import WATCH_LOST, Repository
 from filerepo.gui import fonts, icon_files, symbols
 from filerepo.gui.app import decode, encode, show_error
-from filerepo.gui.copy_menu import CopyMenu, CopyRulesPage
+from filerepo.gui.copy_rules_page import CopyRulesPage
+from filerepo.gui.file_actions import FileActions
 from filerepo.gui.fonts import Fonts
 from filerepo.gui.fonts_page import FontsPage
 from filerepo.gui.i18n import tr
@@ -141,9 +142,9 @@ class InstanceWindow(QMainWindow):
         self.menu_bar.add(symbol, menu)
         return menu
 
-    def create_copy_menu(self, parent: QWidget, action: QAction, view: ListingView) -> CopyMenu:
-        """Give action a menu with what the rules of this window find in the names of the files selected in view."""
-        return CopyMenu(parent, action, view, lambda: self._copy_rules, self._edit_copy_rules)
+    def create_file_actions(self, view: ListingView) -> FileActions:
+        """The commands for the files selected in view, with the rules of this window for Custom Copy."""
+        return FileActions(view, lambda: self._copy_rules, self._edit_copy_rules)
 
     def add_window_option(self, text: str, checked: bool, changed: Callable[[bool], None]) -> None:
         """Add a check box to the top of the Window menu."""

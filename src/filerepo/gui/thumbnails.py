@@ -21,6 +21,10 @@ from filerepo.core.thumbnails import ThumbnailStore
 
 _log = logging.getLogger(__name__)
 
+# For the settings
+DEFAULT_SIZE = 256  # Longest side of the stored thumbnails in pixels
+DEFAULT_LIMIT = 512 * 1024 ** 2  # Bytes on disk for all thumbnails
+
 _MAX_MEMORY = 256 * 1024 * 1024  # Of the thumbnails kept ready to be shown
 _QUALITY = 85
 
@@ -141,7 +145,7 @@ class ThumbnailProvider(QObject):
         while not self._closed:
             try:
                 task()
-            except (RuntimeError, sqlite3.ProgrammingError):
+            except RuntimeError:
                 if not self._closed:  # Otherwise the app is exiting
                     raise
 
@@ -185,8 +189,9 @@ class ThumbnailProvider(QObject):
                 image = QImage.fromData(stored.data) if stored.data else QImage()
                 if not image.isNull():
                     state, image = _State.READY, _fit(image, stored.box, key[1])
-        except sqlite3.OperationalError as e:
-            _log.warning("Could not read a thumbnail: %s", e)
+        except (sqlite3.DatabaseError, OSError) as e:
+            if not self._closed:  # Otherwise the store is closed already
+                _log.warning("Could not read a thumbnail: %s", e)
         self._finish(key, state, image)
 
     def _make(self) -> None:
@@ -197,9 +202,9 @@ class ThumbnailProvider(QObject):
         try:
             made = _make_thumbnail(entry, size)
             if made is not None:
-                self.store.put(entry, size, _encode(made))
                 if not made.isNull():
                     state, image = _State.READY, _fit(made, size, key[1])
+                self.store.put(entry, size, _encode(made))  # Last, as it can be shown even if this fails
         except OSError:
             pass  # Tried again later. Not logged, as a disconnected drive would fill the log
         except Exception as e:

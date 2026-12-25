@@ -21,7 +21,7 @@ _GAP = 3  # Between the edge of a cell and what is in it
 
 
 class FileGrid(ListingView, QAbstractItemView):
-    opened = Signal(object)  # Entry
+    opened = Signal(list)  # Entries
     middle_clicked = Signal(object)  # Entry
     view_changed = Signal()  # The number of items or the selection changed
     filter_failed = Signal(str)  # Error in the regular expression (empty if it is valid)
@@ -31,7 +31,7 @@ class FileGrid(ListingView, QAbstractItemView):
         super().__init__(parent)
         self._thumbnails = thumbnails
         self._icons = icons
-        self.sorting = (Column.NAME, False)  # (column, descending?)
+        self._sorting = (Column.NAME, False)  # (column, descending?)
         self.thumbnail_width = 200  # The cells are a bit wider, to fill the window
         self.shows_names = True
         self._name_height = self.fontMetrics().height()
@@ -45,7 +45,7 @@ class FileGrid(ListingView, QAbstractItemView):
     # --- Options ---
 
     def sort(self, column: Column, descending: bool) -> None:
-        self.sorting = (column, descending)
+        self._sorting = (column, descending)
         self._refresh()
 
     def zoom(self, steps: int) -> None:
@@ -132,8 +132,8 @@ class FileGrid(ListingView, QAbstractItemView):
 
     # --- ListingView ---
 
-    def _sorting(self) -> tuple[Column, bool]:
-        return self.sorting
+    def sorting(self) -> tuple[Column, bool]:
+        return self._sorting
 
     def _rows_in(self, frame: QRect) -> list[tuple[int, int]]:
         columns, height, count = self._columns(), self._cell_height(), len(self._model.rows)

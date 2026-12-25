@@ -31,9 +31,9 @@ from filerepo.gui.icons import IconProvider
 from filerepo.gui.instance_window import InstanceWindow, Services
 from filerepo.gui.mix.window import MixWindow
 from filerepo.gui.operations import FileOperations
-from filerepo.gui.settings_dialog import DEFAULT_LIMIT, DEFAULT_SIZE, SettingsDialog
+from filerepo.gui.settings_dialog import SettingsDialog
 from filerepo.gui.taskbar import app_icon
-from filerepo.gui.thumbnails import ThumbnailProvider
+from filerepo.gui.thumbnails import DEFAULT_LIMIT, DEFAULT_SIZE, ThumbnailProvider
 
 _WINDOWS: dict[str, type[InstanceWindow]] = {"mix": MixWindow, "dock": DockWindow, "grid": GridWindow}
 _TIMEOUT_MS = 2000

@@ -1,3 +1,4 @@
+import sqlite3
 import subprocess
 
 import pytest
@@ -88,6 +89,27 @@ def test_clearing_frees_the_space(store):
     assert store.usage()[0] == 1
 
 
+def test_damaged_store_is_replaced(store, caplog):
+    def damage(place):
+        store.close()
+        with open(store.path, "r+b") as file:
+            file.seek(place)
+            file.write(b"\xff" * 100_000)
+
+    for i in range(100):
+        store.put(entry(str(i)), 256, bytes(5000))
+    damage(4096)
+    reopened = ThumbnailStore(0, store.path)
+    assert reopened.get(entry("50"), 256) is None and "is damaged" in caplog.text
+    reopened.put(entry("a"), 256, b"data")
+    assert reopened.get(entry("a"), 256).data == b"data" and reopened.usage()[0] == 1
+    reopened.close()
+    damage(0)
+    reopened = ThumbnailStore(0, store.path)
+    assert reopened.usage()[0] == 0
+    reopened.close()
+
+
 def test_the_least_recently_used_go_first(store, monkeypatch):
     for day in range(10):
         monkeypatch.setattr(store_module, "_today", lambda day=day: day)
@@ -143,6 +165,18 @@ def test_missing_files_are_tried_again(provider, tmp_path):
     provider.retry()
     wait(lambda: provider.get(file, BOX))
     provider.want(view, [], BOX)
+
+
+def test_thumbnails_that_cannot_be_stored_are_shown(provider, tmp_path, monkeypatch, caplog):
+    folder = tmp_path / "images"
+    folder.mkdir()
+    picture(folder / "a.png", 50, 50)
+
+    def full(*_):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(provider.store, "put", full)
+    assert load(provider, folder)["a.png"] and "disk is full" in caplog.text
 
 
 def test_memory_is_limited(provider, tmp_path, monkeypatch):

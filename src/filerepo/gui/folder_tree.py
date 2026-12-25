@@ -37,6 +37,7 @@ class FolderTree(QTreeWidget):
         """Rebuild the tree down to folders (those with files), keeping the selection and expansion.
 
         Top folders that were not in the tree yet start expanded, showing their first level.
+        If the selected folder is gone, "All" gets selected.
         """
         previous = self.folder()
         expanded = {path: item.isExpanded() for path, item in self._items().items()}
@@ -65,6 +66,8 @@ class FolderTree(QTreeWidget):
         current = items.get(previous.rstrip("\\").lower()) if previous else None
         self.setCurrentItem(current or everything)
         self.blockSignals(False)
+        if previous and not current:
+            self.folder_changed.emit()
 
     def _add(self, parent, text: str, path: str) -> QTreeWidgetItem:
         item = QTreeWidgetItem(parent, [text])

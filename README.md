@@ -124,7 +124,7 @@ Grid windows show all images and videos, unless you choose extensions in their s
 | In Mix and Grid windows | |
 |---|---|
 | Open a folder of the tree in Explorer | Middle click |
-| Drag files to other windows | Mix: drag the icon, the name or any selected file. Grid: drag a selected file. Can be turned off in the **Window** menu |
+| Drag files to Dock windows or other apps | Mix: drag the icon, the name or any selected file. Grid: drag a selected file. If nothing happens, turn on **Window > Allow Dragging Files** |
 | Show the files of all folders again | Click **All** or the blank space in the tree |
 
 | In Mix windows | |
@@ -146,7 +146,7 @@ Grid windows show all images and videos, unless you choose extensions in their s
 | Back, forward, up | `Alt+Left`, `Alt+Right`, `Alt+Up` |
 | Edit the address | `Ctrl+L` |
 | Show or hide the address bar | `Ctrl+Shift+L` |
-| Open a folder in a new tab | Middle click, or the context menu |
+| Open a folder in a new tab | Middle click, or the context menu. With several folders selected, `Enter`, too |
 | Cut, paste | `Ctrl+X`, `Ctrl+V` |
 | Rename | `F2` |
 | Move to the recycle bin, delete permanently | `Del`, `Shift+Del` |

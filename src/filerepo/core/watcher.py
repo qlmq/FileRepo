@@ -25,6 +25,7 @@ _STOP_TIMEOUT = 2  # Seconds. A network drive may not respond
 class FolderWatcher:
     """Watches from the moment it is created. Callbacks are called on the watcher's thread.
 
+    Raises OSError if the folder cannot be watched. Not all file systems can do it.
     on_changes gets a list of (action, path relative to root), or None if there were too many
     changes and the details were lost: the caller must then reread everything.
     on_lost is called when watching cannot go on, e.g. because the drive was removed.
@@ -53,10 +54,13 @@ class FolderWatcher:
             )
         except pywintypes.error as e:
             raise OSError(e.winerror, e.strerror) from e
+        self._error: pywintypes.error | None = None  # Why it could not even begin
         started = threading.Event()
         self._thread = threading.Thread(target=self._run, args=(started,), daemon=True)
         self._thread.start()
         started.wait()  # No change after this point is missed
+        if self._error:
+            raise OSError(self._error.winerror, self._error.strerror) from self._error
 
     def stop(self, wait: bool = False) -> None:
         """wait: return when the folder is released, as Windows does not let its parent move before."""
@@ -84,8 +88,11 @@ class FolderWatcher:
                     break
                 size = win32file.GetOverlappedResult(self._handle, overlapped, True)
                 self._on_changes(win32file.FILE_NOTIFY_INFORMATION(buffer, size) if size else None)
-        except pywintypes.error:
-            lost = True
+        except pywintypes.error as e:
+            if started.is_set():
+                lost = True
+            else:
+                self._error = e
         finally:
             started.set()
             self._handle.Close()

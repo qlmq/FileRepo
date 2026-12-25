@@ -13,7 +13,7 @@ from filerepo.core import paths
 from filerepo.core.repository import Repository
 from filerepo.gui.app import literal
 from filerepo.gui.i18n import tr
-from filerepo.gui.listing_view import local_paths
+from filerepo.gui.mime import local_paths
 
 
 class _FolderList(QListWidget):

@@ -181,7 +181,7 @@ def test_keys(grid):
     press(Key.Key_Down, SHIFT)
     assert selected(grid) == [0, 1, 2, 3, 4]
     opened = []
-    grid.opened.connect(lambda e: opened.append(e.name))
+    grid.opened.connect(lambda entries: opened.extend(e.name for e in entries))
     click(grid, 7)
     press(Key.Key_Return)
     assert opened == ["7.txt"]

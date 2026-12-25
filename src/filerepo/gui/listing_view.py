@@ -1,15 +1,14 @@
 """What the views of files have in common: the contents, the selection and selecting with the mouse."""
 
-import os
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 import win32api
 import win32con
 from PySide6.QtCore import (
-    QAbstractTableModel, QItemSelection, QItemSelectionModel, QMimeData, QModelIndex, QPoint,
-    QPointF, QRect, Qt, QTimer, QUrl, Signal,
+    QAbstractTableModel, QItemSelection, QItemSelectionModel, QModelIndex, QPoint, QPointF, QRect, Qt,
+    QTimer, Signal,
 )
 from PySide6.QtGui import QColor, QCursor, QDrag, QMouseEvent, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
@@ -19,6 +18,7 @@ from filerepo.core.entries import Entry
 from filerepo.core.listing import Column, Listing, column_text, format_size
 from filerepo.gui.app import copy_lines
 from filerepo.gui.i18n import tr
+from filerepo.gui.mime import file_mime, set_clipboard
 
 _HOLD_MS = 150  # Files are not dragged earlier than this, as the mouse may slip during a click
 _SELECT_DISTANCE = 5  # Pixels to move before selecting starts
@@ -28,6 +28,9 @@ _FLAGS = (
     | Qt.ItemFlag.ItemIsDragEnabled | Qt.ItemFlag.ItemNeverHasChildren
 )
 _EDITABLE_FLAGS = _FLAGS | Qt.ItemFlag.ItemIsEditable
+
+type _Key = tuple[str, str]  # The folder and the name of a file. Much faster to compare than its path
+type _Run = tuple[int, int]  # The first and the last of adjacent rows
 
 
 def column_title(column: Column) -> str:
@@ -62,6 +65,10 @@ class FileModel(QAbstractTableModel):
         self.listing = listing
         self.rows = rows
         self.endResetModel()
+
+    def clear(self) -> None:
+        """Free the memory. The view is not told, so it has to be gone."""
+        self.listing, self.rows = Listing([]), []
 
     def rowCount(self, parent=QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self.rows)
@@ -102,7 +109,7 @@ class _Press:
     shift: bool  # Was Shift held?
     pos: QPoint  # Where the mouse is now
     end: QPoint | None = None  # The other corner of the frame, once selecting has started
-    runs: list[tuple[int, int]] | None = None  # First and last row of every run of rows in the frame
+    runs: list[_Run] | None = None  # The rows in the frame
 
 
 class ListingView:
@@ -121,19 +128,21 @@ class ListingView:
         self._scroll_timer = QTimer(self, interval=30)
         self._scroll_timer.timeout.connect(self._scroll_while_selecting)
         self.setModel(self._model)
+        # What is left of a closed window refers to itself, so Python frees it much later. That is too long for this
+        self.destroyed.connect(self._model.clear)
         self.setSelectionMode(self.SelectionMode.ExtendedSelection)
         self.setEditTriggers(self.EditTrigger.NoEditTriggers)
-        self.doubleClicked.connect(lambda i: self.opened.emit(self._model.entry(i.row())))
+        self.doubleClicked.connect(lambda i: self.opened.emit([self._model.entry(i.row())]))
         self.selectionModel().selectionChanged.connect(lambda *_: self.view_changed.emit())
 
     # --- For subclasses ---
 
-    def _sorting(self) -> tuple[Column, bool]:
+    def sorting(self) -> tuple[Column, bool]:
         """(column, descending?)"""
         raise NotImplementedError
 
-    def _rows_in(self, frame: QRect) -> list[tuple[int, int]]:
-        """The rows touched by a frame, relative to the contents, as runs of (first, last)."""
+    def _rows_in(self, frame: QRect) -> list[_Run]:
+        """The rows touched by a frame, which is relative to the contents."""
         raise NotImplementedError
 
     def _is_on_file(self, index: QModelIndex, pos: QPoint) -> bool:
@@ -153,10 +162,9 @@ class ListingView:
         """Whether several files can be selected at once."""
         Mode = self.SelectionMode
         self.setSelectionMode(Mode.ExtendedSelection if multiple else Mode.SingleSelection)
-        if not multiple and len(selected := self.selected_paths()) > 1:
-            current = self.currentIndex()
-            path = self._model.entry(current.row()).path if current.isValid() else ""
-            self._restore_selection({path if path in selected else selected[0]}, None, scroll=False)
+        if not multiple and len(rows := self._selected_rows()) > 1:
+            current = self.currentIndex().row()
+            self._select_row(current if current in rows else rows[0])
 
     def set_filter(self, text: str, regex: bool) -> None:
         self._filter = (text, regex)
@@ -174,22 +182,24 @@ class ListingView:
         return len(self._model.rows)
 
     def selected(self) -> list[Entry]:
-        # selectedRows() is extremely slow with many ranges, so work from the ranges
-        rows = {r for s in self.selectionModel().selection() for r in range(s.top(), s.bottom() + 1)}
-        return [self._model.entry(r) for r in sorted(rows)]
+        return [self._model.entry(r) for r in self._selected_rows()]
 
     def selected_paths(self) -> list[str]:
         return [e.path for e in self.selected()]
 
     def select_path(self, path: str) -> None:
         """Select the row of path and scroll to it."""
-        self._restore_selection({path}, path, scroll=True)
+        for row in range(self.visible_count()):
+            if self._model.entry(row).path == path:
+                self._select_row(row)
+                self.scrollTo(self.currentIndex())
+                break
 
     def _refresh(self, listing: Listing | None = None, keep_position: bool = True) -> None:
         """Sort and filter again, keeping the selection and position."""
         if self._press and not self._press.grab:
             self._end_press()  # The rows it refers to are about to change
-        column, descending = self._sorting()
+        column, descending = self.sorting()
         listing = listing or self._model.listing
         try:
             rows = listing.view(column, descending, *self._filter)
@@ -198,43 +208,60 @@ class ListingView:
             rows = listing.view(column, descending)
             self.filter_failed.emit(tr("Invalid regular expression: {error}").format(error=e))
 
-        selected = set(self.selected_paths()) if keep_position else set()
-        current = self.currentIndex()
-        current_path = self._model.entry(current.row()).path if keep_position and current.isValid() else None
-        scroll = self.verticalScrollBar().value() if keep_position else 0
+        selected: set[_Key] = set()
+        current: _Key | None = None
+        scroll = 0
+        if keep_position:
+            selected = {e[:2] for e in self.selected()}
+            if self.currentIndex().isValid():
+                current = self._model.entry(self.currentIndex().row())[:2]
+            scroll = self.verticalScrollBar().value()
 
         self._model.replace(listing, rows)
-        self._restore_selection(selected, current_path, scroll=False)
+        if selected or current:
+            self._restore_selection(selected, current)
         self.verticalScrollBar().setValue(scroll)
         self.view_changed.emit()
 
-    def _restore_selection(self, selected: set[str], current: str | None, scroll: bool) -> None:
-        if not selected and current is None:
-            return
-        model = self._model
-        last = model.columnCount() - 1
-        selection = QItemSelection()
-        start = -1  # First row of a run of selected rows. Adding rows one by one freezes on long lists
-        for row in range(len(model.rows) + 1):
-            path = model.entry(row).path if row < len(model.rows) else None
-            if path in selected:
-                if start < 0:
-                    start = row
-            elif start >= 0:
-                selection.select(model.index(start, 0), model.index(row - 1, last))
-                start = -1
-            if path is not None and path == current:
-                index = model.index(row, 0)
-                self.selectionModel().setCurrentIndex(index, QItemSelectionModel.SelectionFlag.NoUpdate)
-                if scroll:
-                    self.scrollTo(index)
-        self.selectionModel().select(selection, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+    def _restore_selection(self, selected: set[_Key], current: _Key | None) -> None:
+        Flag = QItemSelectionModel.SelectionFlag
+        wanted, entries = selected | {current}, self._model.listing.entries
+        found = [(row, key) for row, i in enumerate(self._model.rows) if (key := entries[i][:2]) in wanted]
+        for row, key in found:
+            if key == current:
+                self.selectionModel().setCurrentIndex(self._model.index(row, 0), Flag.NoUpdate)
+        rows = _runs(row for row, key in found if key in selected)
+        self.selectionModel().select(self._selection(rows), Flag.ClearAndSelect)
+
+    def _selected_rows(self) -> list[int]:
+        # selectedRows() is extremely slow with many ranges, so work from the ranges
+        return sorted({r for s in self.selectionModel().selection() for r in range(s.top(), s.bottom() + 1)})
+
+    def _select_row(self, row: int) -> None:
+        """Select only this row, and make it the current one."""
+        Flag = QItemSelectionModel.SelectionFlag
+        self.selectionModel().setCurrentIndex(self._model.index(row, 0), Flag.ClearAndSelect | Flag.Rows)
+
+    def _selection(self, runs: Iterable[_Run]) -> QItemSelection:
+        """A selection of these rows. Adding them one by one would freeze on long lists."""
+        selection, last_column = QItemSelection(), self._model.columnCount() - 1
+        for first, last in runs:
+            selection.select(self._model.index(first, 0), self._model.index(last, last_column))
+        return selection
 
     # --- Commands for the selected files ---
+
+    def open_selected(self) -> None:
+        if entries := self.selected():
+            self.opened.emit(entries)
 
     def reveal(self) -> None:
         if files := self.selected_paths():
             fileops.reveal(files[0])
+
+    def copy_files(self, cut: bool = False) -> None:
+        if files := self.selected_paths():
+            set_clipboard(files, cut)
 
     def copy_names(self) -> None:
         copy_lines(e.name for e in self.selected())
@@ -246,8 +273,7 @@ class ListingView:
 
     def keyPressEvent(self, event) -> None:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.state() != self.State.EditingState:
-            for entry in self.selected():
-                self.opened.emit(entry)
+            self.open_selected()
             return
         super().keyPressEvent(event)
 
@@ -370,12 +396,9 @@ class ListingView:
             return
         press.runs = runs
         Flag = QItemSelectionModel.SelectionFlag
-        selection, framed = QItemSelection(press.base), QItemSelection()
+        selection = QItemSelection(press.base)
         if runs:
-            last_column = self._model.columnCount() - 1
-            for first, last in runs:
-                framed.select(self._model.index(first, 0), self._model.index(last, last_column))
-            selection.merge(framed, press.command)
+            selection.merge(self._selection(runs), press.command)
             current = runs[-1][1] if press.end.y() > press.start.y() else runs[0][0]
             self.selectionModel().setCurrentIndex(self._model.index(current, 0), Flag.NoUpdate)
         self.selectionModel().select(selection, Flag.ClearAndSelect)
@@ -398,14 +421,17 @@ class ListingView:
             painter.drawRect(frame)
 
 
-def file_mime(files: Sequence[str]) -> QMimeData:
-    mime = QMimeData()
-    mime.setUrls([QUrl.fromLocalFile(f) for f in files])
-    return mime
-
-
-def local_paths(mime: QMimeData) -> list[str]:
-    return [os.path.normpath(u.toLocalFile()) for u in mime.urls() if u.isLocalFile()]
+def _runs(rows: Iterable[int]) -> Iterator[_Run]:
+    """Join rows, which have to be in ascending order."""
+    first = last = -2
+    for row in rows:
+        if row != last + 1:
+            if first >= 0:
+                yield first, last
+            first = row
+        last = row
+    if first >= 0:
+        yield first, last
 
 
 def count_text(files: ListingView) -> str:

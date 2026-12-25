@@ -56,19 +56,19 @@ class GridWindow(CollectionWindow):
 
     def add_menus(self) -> None:
         grid = self._list
-        column, descending = grid.sorting
+        column, descending = grid.sorting()
         menu = self.add_menu(symbols.VIEW, tr("&View"))
         group = QActionGroup(self)
         for choice in _COLUMNS:
             act = menu.addAction(tr("Sort by {column}").format(column=column_title(choice)))
             act.setCheckable(True)
             act.setChecked(choice is column)
-            act.triggered.connect(lambda _=False, choice=choice: grid.sort(choice, grid.sorting[1]))
+            act.triggered.connect(lambda _=False, choice=choice: grid.sort(choice, grid.sorting()[1]))
             group.addAction(act)
         act = menu.addAction(tr("Descending"))
         act.setCheckable(True)
         act.setChecked(descending)
-        act.triggered.connect(lambda on: grid.sort(grid.sorting[0], on))
+        act.triggered.connect(lambda on: grid.sort(grid.sorting()[0], on))
         menu.addSeparator()
         # The key for "+" needs Shift on some keyboards. Do not ask for it
         act = menu.addAction(symbols.icon(symbols.ZOOM_IN), tr("Larger Thumbnails"), lambda: grid.zoom(1))
@@ -84,7 +84,7 @@ class GridWindow(CollectionWindow):
         act.setShortcut("Ctrl+L")
 
     def collect_state(self) -> dict[str, Any]:
-        column, descending = self._list.sorting
+        column, descending = self._list.sorting()
         return {
             **super().collect_state(),
             "thumbnail_width": self._list.thumbnail_width,

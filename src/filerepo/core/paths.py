@@ -1,14 +1,16 @@
-"""Comparing path strings. Case-insensitive, like Windows."""
+"""Path strings: comparing them, case-insensitive like Windows, and reading what the user types."""
 
 import os
 
+import win32api
 
-def normalize(path: str) -> str:
-    """Turn a path typed by the user into an absolute path, expanding variables and quotes."""
-    path = os.path.expandvars(path.strip().strip('"'))
+
+def from_input(text: str, folder: str) -> str:
+    """The absolute path for what the user typed. It may be quoted, contain %variables%, or begin in folder."""
+    path = win32api.ExpandEnvironmentStrings(text.strip().strip('"'))
     if len(path) == 2 and path[1] == ":":
         path += "\\"  # "C:" would mean the current folder of drive C
-    return os.path.abspath(path)
+    return os.path.abspath(os.path.join(folder, path))
 
 
 def join(parent: str, name: str) -> str:

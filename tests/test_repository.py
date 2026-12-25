@@ -4,8 +4,10 @@ import sqlite3
 import time
 
 import pytest
+import pywintypes
 
 from filerepo.core import repository as module
+from filerepo.core import watcher
 from filerepo.core.index import Index
 from filerepo.core.repository import Repository
 
@@ -181,6 +183,54 @@ def test_recovers_after_save_failure(open_repository, tree, monkeypatch):
         wait(lambda: repo.errors() == {str(tree): "database or disk is full"})
     (tree / "two.txt").write_text("")
     wait(lambda: {"one.txt", "two.txt"} <= names(repo) and not repo.errors())
+
+
+@pytest.mark.parametrize("place", [0, 0.5])
+def test_damaged_database_is_replaced(open_repository, tree, caplog, place):
+    for i in range(500):
+        (tree / f"a file with a long name {i}.txt").touch()
+    repo = open_repository(tree)
+    repo.close()
+    path = repo._index.path
+    with open(path, "r+b") as file:
+        file.seek(int(path.stat().st_size * place))
+        file.write(b"\xff" * 20_000)
+    repo = open_repository(tree)
+    assert len(repo.files()) == 503 and not repo.errors() and "is damaged" in caplog.text
+    repo.close()
+    assert len(Index(path).load()) == 505  # With the two folders
+    assert Index(path).roots() == [str(tree)]
+
+
+def test_index_that_cannot_be_read(open_repository, tree, monkeypatch):
+    def load(_):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(Index, "load", load)
+    assert names(open_repository(tree)) == ALL
+
+
+def test_folders_that_look_like_variables(open_repository, tree, monkeypatch):
+    monkeypatch.setenv("NAME", "other")
+    folder = tree / "%NAME% $NAME"
+    folder.mkdir()
+    (folder / "x.txt").touch()
+    repo = open_repository(folder)
+    assert repo.roots() == [str(folder)] and names(repo) == {"x.txt"}
+
+
+def test_places_that_cannot_be_watched(open_repository, tree, monkeypatch):
+    def unsupported(*_):
+        raise pywintypes.error(1, "ReadDirectoryChangesW", "Incorrect function.")
+
+    monkeypatch.setattr(watcher.win32file, "ReadDirectoryChangesW", unsupported)
+    with pytest.raises(OSError):
+        watcher.FolderWatcher(str(tree), print, print)
+    repo = open_repository(tree)
+    assert names(repo) == ALL and not repo.errors()  # Nothing is wrong with it
+    monkeypatch.setattr(module, "_RESCAN_INTERVAL", 0.5)
+    (tree / "new.txt").touch()
+    wait(lambda: "new.txt" in names(repo))
 
 
 def test_add_roots_skips_covered_folders(open_repository, tree):

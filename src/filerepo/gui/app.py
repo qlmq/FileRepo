@@ -3,7 +3,9 @@
 import base64
 import ctypes
 import logging
+import math
 import sys
+import time
 import traceback
 from collections.abc import Callable, Iterable
 
@@ -16,6 +18,9 @@ from filerepo.core.fileops import InvalidName
 from filerepo.gui import i18n, symbols, theme
 from filerepo.gui.i18n import tr
 from filerepo.gui.taskbar import app_icon
+
+_QUIET = 5  # Seconds without an unexpected error before it is shown again
+_quiet_until: dict[tuple[type, str], float] = {}  # When each unexpected error may be shown again
 
 
 def create_app() -> QApplication:
@@ -32,12 +37,23 @@ def create_app() -> QApplication:
 
 
 def _show_exception(kind, value, tb) -> None:
-    # There is no console, so unexpected errors must be shown on screen
+    """Show an unexpected error on screen, as there is no console.
+
+    An error while painting comes again as soon as its message is closed. If it were shown every time,
+    the user could not even quit.
+    """
+    error = kind, "".join(traceback.format_tb(tb))  # Without the text, which may name another file each time
+    now, until = time.monotonic(), _quiet_until.get(error, 0)
+    if now < until:
+        _quiet_until[error] = max(until, now + _QUIET)
+        return
+    _quiet_until[error] = math.inf  # While the message is open
     text = "".join(traceback.format_exception(kind, value, tb))
     logging.getLogger(__name__).error("Unexpected error", exc_info=(kind, value, tb))
     if sys.stderr:
         sys.stderr.write(text)
     show_error(None, tr("An unexpected error occurred."), text)
+    _quiet_until[error] = time.monotonic() + _QUIET
 
 
 def show_error(parent: QWidget | None, message: str, detail: str = "") -> None:

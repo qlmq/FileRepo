@@ -39,6 +39,8 @@ class FilterBar(QWidget):
         self.hide()
 
     def show_error(self, message: str) -> None:
+        if message == self._text.toolTip():
+            return
         colors = theme.current_colors()
         self._text.setStyleSheet(
             f"background: {colors['error']}; color: {colors['error_text']}" if message else ""

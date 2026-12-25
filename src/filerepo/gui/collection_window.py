@@ -3,22 +3,24 @@
 from collections.abc import Sequence
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import QLabel, QMenu, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from filerepo.core import fileops, paths
+from filerepo.core.entries import Entry
 from filerepo.core.instances import Instance
 from filerepo.core.listing import Listing
 from filerepo.gui import symbols, tasks
 from filerepo.gui.app import action, attempt, show_error
 from filerepo.gui.contents_page import ContentsPage
+from filerepo.gui.file_actions import confirm_opening, open_files
 from filerepo.gui.filter_bar import FilterBar, StatusBar
 from filerepo.gui.folder_tree import FolderTree
 from filerepo.gui.i18n import tr
 from filerepo.gui.instance_window import InstanceWindow, Services, describe_error
 from filerepo.gui.listing_view import ListingView, count_text
-from filerepo.gui.operations import set_clipboard
+from filerepo.gui.loader import Loader
 
 
 class CollectionWindow(InstanceWindow):
@@ -32,7 +34,7 @@ class CollectionWindow(InstanceWindow):
         self._exts: list[str] = instance.state.get("exts", [])
         self._shown_tree: tuple = ()  # (top folders, folders) currently in the tree
         self._subfolders = True  # Show what is below the folder selected in the tree, not only in it?
-        self._generation = 0  # Tells results that are out of date
+        self._loader = Loader(self, self._reload, view.is_selecting)
         self._list = view
         self._list.setDragEnabled(instance.state.get("drag", True))
         self.update_multiple()
@@ -58,7 +60,7 @@ class CollectionWindow(InstanceWindow):
         self._filter.changed.connect(self._list.set_filter)
         self._filter.left.connect(self._list.setFocus)
         self._list.filter_failed.connect(self._filter.show_error)
-        self._list.opened.connect(lambda e: attempt(self, fileops.open_path, e.path))
+        self._list.opened.connect(self._open)
         self._list.middle_clicked.connect(lambda e: fileops.reveal(e.path))
         self._list.view_changed.connect(lambda: self._count.setText(count_text(self._list)))
 
@@ -68,20 +70,7 @@ class CollectionWindow(InstanceWindow):
         self._list.setFocus()
 
     def _create_actions(self) -> None:
-        self._open_action = action(self._list, tr("Open"), self._open, symbol=symbols.OPEN)
-        self._reveal_action = action(
-            self._list, tr("Show in Explorer"), self._list.reveal, "Ctrl+E", symbol=symbols.REVEAL
-        )
-        self._copy_action = action(
-            self._list, tr("Copy"), self._copy, QKeySequence.StandardKey.Copy, symbol=symbols.COPY
-        )
-        self._copy_name_action = action(
-            self._list, tr("Copy Name"), self._list.copy_names, "Ctrl+Shift+C", symbol=symbols.COPY_NAME
-        )
-        self._copy_path_action = action(
-            self._list, tr("Copy Full Path"), self._list.copy_paths, symbol=symbols.COPY_PATH
-        )
-        self._copy_menu = self.create_copy_menu(self, self._copy_name_action, self._list)
+        self._file_actions = self.create_file_actions(self._list)
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._show_menu)
 
@@ -119,7 +108,7 @@ class CollectionWindow(InstanceWindow):
 
     def files_changed(self, root: str | None) -> None:
         if root is None or any(paths.overlaps(root, f) for f in self._folders):
-            self._reload()
+            self._loader.changed()
 
     def repository_state_changed(self) -> None:
         repository = self.services.repository
@@ -138,11 +127,11 @@ class CollectionWindow(InstanceWindow):
 
     def _reload(self, keep_position: bool = True) -> None:
         """Show what the repository holds now."""
-        self._generation += 1
-        generation, folder = self._generation, self._tree.folder()
+        folder = self._tree.folder()
         belongs = paths.is_under if self._subfolders else paths.same
         exts = frozenset(self._exts) or self.default_exts
         roots, repository = paths.top_level(self._folders), self.services.repository
+        sorting = self._list.sorting()
 
         def build() -> tuple[set[str], Listing]:
             shown = repository.files(roots)
@@ -152,21 +141,18 @@ class CollectionWindow(InstanceWindow):
             if folder is not None:
                 inside = {f for f in folders if belongs(f, folder)}
                 shown = [e for e in shown if e.parent in inside]
-            return folders, Listing(shown, match_path=True)
+            return folders, Listing(shown, match_path=True, sorting=sorting)
 
         def done(result: tuple[set[str], Listing]) -> None:
-            if generation != self._generation:
-                return
             folders, listing = result
             if self._shown_tree != (roots, folders):
                 self._shown_tree = (roots, folders)
                 self._tree.rebuild(roots, folders)
                 if folder is not None and self._tree.folder() is None:
-                    self._reload()  # The selected folder is gone, so "All" got selected
-                    return
+                    return  # The selected folder is gone, and the files of all folders are being loaded
             self._list.set_listing(listing, keep_position)
 
-        tasks.start(self, build, done, lambda e: show_error(self, tr("The list could not be shown."), str(e)))
+        self._loader.load(build, done, lambda e: show_error(self, tr("The list could not be shown."), str(e)))
 
     def _register_folders(self) -> None:
         repository, folders = self.services.repository, list(self._folders)
@@ -191,22 +177,11 @@ class CollectionWindow(InstanceWindow):
     def _rescan(self) -> None:
         self.services.repository.rescan(self._folders)
 
-    def _open(self) -> None:
-        for entry in self._list.selected():
-            if not attempt(self, fileops.open_path, entry.path):
-                break
+    def _open(self, files: list[Entry]) -> None:
+        if confirm_opening(self, len(files)):
+            open_files(self, files)
 
-    def _copy(self) -> None:
-        if files := self._list.selected_paths():
-            set_clipboard(files, cut=False)
-
-    def _show_menu(self, pos) -> None:
-        if not self._list.selected():
-            return
-        menu = QMenu(self)
-        menu.addActions([self._open_action, self._reveal_action])
-        menu.addSeparator()
-        menu.addActions([self._copy_action, self._copy_name_action, self._copy_path_action])
-        menu.installEventFilter(self._copy_menu)
-        menu.exec(self._list.viewport().mapToGlobal(pos))
-        menu.deleteLater()
+    def _show_menu(self, pos: QPoint) -> None:
+        if self._list.selected():
+            common = self._file_actions
+            common.show_menu(pos, [common.open, common.reveal], [common.copy, common.copy_name, common.copy_path])
